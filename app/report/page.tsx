@@ -23,7 +23,7 @@ import {
 } from "../lib/statusApi";
 import PhotoLightbox from "../components/dashboard/PhotoLightbox";
 import { markVoiceFlowResume } from "../lib/voiceFlowResume";
-import { allCategoryConfigs, TARGET_GROUP_SCREEN_KEY } from "../lib/targetFields";
+import { allCategoryConfigs, categoryColumnKeys, TARGET_GROUP_SCREEN_KEY } from "../lib/targetFields";
 import galleryStyles from "../styles/PhotoGallery.module.css";
 import {
   ReportField,
@@ -372,6 +372,12 @@ export default function ReportPage() {
     () => Object.fromEntries(monthlyFields.map((f) => [f.field_key, f])),
     [monthlyFields]
   );
+  // The columns current マスター categories use — a category or option
+  // deleted there drops out of the report (same rule as the Excel/PDF).
+  const ownedColumns = useMemo(
+    () => categoryColumnKeys(dailyFields as any, targetRows),
+    [dailyFields, targetRows]
+  );
   const orderedDailyBody = useMemo(
     () =>
       dailyFields
@@ -383,12 +389,13 @@ export default function ReportPage() {
             f.field_key !== "memo" &&
             // 問題なし has no column of its own (its record value stays; 完食 is ticked with it).
             f.field_key !== "mondai_nashi" &&
-            // Answer columns of categories added in マスター (e.g. 特記) stay off the report.
-            f.field_type !== "preset" &&
+            // Only columns a current マスター category uses (a category or
+            // option deleted there drops out; old leftover columns stay off).
+            ownedColumns.has(f.field_key) &&
             f.field_label !== PATIENT_SELECT_FIELD_LABEL
         )
         .sort((a, b) => a.order_index - b.order_index),
-    [dailyFields]
+    [dailyFields, ownedColumns]
   );
   // Comment columns in the daily grid. A Status Input comment is stored on the
   // field it was typed for — group pickers (食べ残し/体調) keep theirs on their
@@ -431,8 +438,12 @@ export default function ReportPage() {
   const layout: ReportLayout | null = report?.layout ?? null;
   const commentBlocks = useMemo(() => visibleCommentBlocks(layout), [layout]);
   const tallyRowKeys = useMemo(
-    () => Object.entries(TALLY_GROUPS).flatMap(([group, keys]) => keys.map((k) => [group, k])),
-    []
+    // 月次 tally rows: only items still used by a マスター category.
+    () =>
+      Object.entries(TALLY_GROUPS).flatMap(([group, keys]) =>
+        keys.filter((k) => ownedColumns.has(k)).map((k) => [group, k])
+      ),
+    [ownedColumns]
   );
   // Which block starts on each 月次報告 row ("skip" = covered by the block above).
   const commentRowPlan = useMemo(() => {

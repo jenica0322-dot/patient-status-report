@@ -312,6 +312,22 @@ export function categoryTextColumns(dailyFields: MasterRow[], targetRows: Master
   );
 }
 
+// Every 報告書 column a current マスター category uses: its answer column
+// (文字表示) or its options' columns (チェックのみ). The report shows exactly
+// these, so a category or option deleted in マスター drops out of the report
+// and Excel automatically (its saved data stays in the records).
+export function categoryColumnKeys(dailyFields: MasterRow[], targetRows: MasterRow[]): Set<string> {
+  const keys = new Set<string>();
+  for (const c of allCategoryConfigs(dailyFields, targetRows)) {
+    if (c.display === "text") {
+      if (c.column) keys.add(c.column);
+    } else {
+      for (const o of c.options) if (o.key) keys.add(o.key);
+    }
+  }
+  return keys;
+}
+
 // The daily_target row that stores `cfg` (for saving).
 export function categoryRow(
   cfg: Pick<CategoryConfig, "field_key" | "label" | "display" | "multiple" | "column" | "comment" | "commentKey" | "options" | "reportColumnName">,
