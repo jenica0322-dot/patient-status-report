@@ -562,7 +562,7 @@ export default function RegisterFields() {
                                       ))}
                                     </div>
                                     <small className="text-muted">
-                                      {`${e.multiple ? "複数選択" : "単一選択"} • ${e.display === "text" ? "テキスト" : "チェック"} • ${names.length}選択肢${e.comment ? "" : " • コメントなし"}`}
+                                      {`${e.multiple ? "複数選択" : "単一選択"} • ${e.display === "text" ? "文字表示" : "チェックのみ"} • ${names.length}選択肢${e.comment ? "" : " • コメントなし"}`}
                                     </small>
                                   </div>
                                   <div className="flex-shrink-0 d-flex gap-1">

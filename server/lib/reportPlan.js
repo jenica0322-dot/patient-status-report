@@ -217,6 +217,25 @@ async function loadPlanFields(pool) {
 }
 
 /**
+ * Every 報告書 column a current マスター category uses (same rule as
+ * app/lib/targetFields.ts categoryColumnKeys): its answer column (文字表示) or
+ * its options' columns (チェックのみ). The daily grid and the 月次 tallies
+ * show exactly these, so a category or option deleted in マスター drops out of
+ * the report / Excel / PDF automatically (its saved data stays in the records).
+ */
+function categoryColumnKeys(dailyFields, targetRows) {
+  const keys = new Set();
+  for (const c of readCategories(dailyFields, targetRows)) {
+    if (c.display === "text") {
+      if (c.column) keys.add(c.column);
+    } else {
+      for (const o of c.options) if (o.key) keys.add(o.key);
+    }
+  }
+  return keys;
+}
+
+/**
  * Column key -> color group (食事/体調/支援/連絡) for the daily grid. The fixed
  * FIELD_GROUP map, plus: a column added in マスター (e.g. a category's 「なし」)
  * takes the group of the other columns in its category, so it's colored with
@@ -257,4 +276,4 @@ function categoryCommentColumns(dailyFields, targetRows, shownColumns) {
   return out;
 }
 
-module.exports = { buildReportPlan, countTallies, loadPlanFields, readCategories, categoryCommentColumns, columnGroups };
+module.exports = { buildReportPlan, countTallies, loadPlanFields, readCategories, categoryCommentColumns, columnGroups, categoryColumnKeys };

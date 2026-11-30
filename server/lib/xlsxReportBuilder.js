@@ -47,7 +47,7 @@ function styleCell(cell, { bold, size, color, fill, align, valign, wrap, border 
 // on-screen report: うけとり's after うけとり, and the 食べ残し/体調 group comments
 // (stored on the group's anchor field) after the group's last column.
 // (Category comment columns follow マスター — see categoryCommentColumns.)
-const { categoryCommentColumns, columnGroups } = require("./reportPlan");
+const { categoryCommentColumns, columnGroups, categoryColumnKeys } = require("./reportPlan");
 
 // Rough one-line width of `text` in ems: full-width (CJK) characters ~1em,
 // ASCII/half-width ones ~0.55em.
@@ -125,6 +125,8 @@ async function buildReportWorkbook({ data, dailyFields, monthlyFields, layout, t
   const monthlyValues = data.monthlyReport || {};
   const mfByKey = Object.fromEntries(monthlyFields.map((f) => [f.field_key, f]));
   const dfByKey = Object.fromEntries(dailyFields.map((f) => [f.field_key, f]));
+  // The columns current マスター categories use — nothing deleted there shows.
+  const ownedColumns = categoryColumnKeys(dailyFields, targetRows || []);
   const orderedDailyBody = dailyFields
     .filter(
       (f) =>
@@ -134,8 +136,9 @@ async function buildReportWorkbook({ data, dailyFields, monthlyFields, layout, t
         f.field_key !== "memo" &&
         // 問題なし has no column of its own (its record value stays; 完食 is ticked with it).
         f.field_key !== "mondai_nashi" &&
-        // Answer columns of categories added in マスター (e.g. 特記) stay off the report.
-        f.field_type !== "preset" &&
+        // Only columns a current マスター category uses (a category or option
+        // deleted there drops out; old leftover columns stay off).
+        ownedColumns.has(f.field_key) &&
         f.field_label !== PATIENT_SELECT_FIELD_LABEL
     )
     .sort((a, b) => a.order_index - b.order_index);
@@ -299,7 +302,11 @@ async function buildReportWorkbook({ data, dailyFields, monthlyFields, layout, t
   const tallyStartRow = row;
   // Comment blocks follow the マスター設定 layout (see reportLayout.js).
   const commentBlocks = visibleCommentBlocks(reportLayout);
-  const tallyRowKeys = Object.entries(TALLY_GROUPS).flatMap(([group, keys]) => keys.map((k) => [group, k]));
+  // 月次 tally rows: only items still used by a マスター category.
+  const tallyOwned = categoryColumnKeys(dailyFields, targetRows || []);
+  const tallyRowKeys = Object.entries(TALLY_GROUPS).flatMap(([group, keys]) =>
+    keys.filter((k) => tallyOwned.has(k)).map((k) => [group, k])
+  );
   const rowPlan = planCommentRows(tallyRowKeys.length, commentBlocks.length);
 
   for (let idx = 0; idx < rowPlan.totalRows; idx++) {

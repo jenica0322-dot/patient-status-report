@@ -97,7 +97,7 @@ const MONTHLY_COL_WIDTHS = new Array(TOTAL_COLS).fill(
 // to, as in the on-screen report: うけとり's after うけとり, and the 食べ残し/体調
 // group comments (stored on the group's anchor field) after the group's last column.
 // (Category comment columns follow マスター — see categoryCommentColumns.)
-const { categoryCommentColumns, columnGroups } = require("./reportPlan");
+const { categoryCommentColumns, columnGroups, categoryColumnKeys } = require("./reportPlan");
 const DAILY_HEADER_FONT_SIZE = 7.5;
 const DAY_ROW_FONT_SIZE = 7.5;
 // Minimum content widths, in ems of the row font, for columns whose values can be
@@ -256,6 +256,8 @@ function buildDailyGridTable({ data, dailyFields, monthlyFields, targetRows }) {
   const dfByKey = Object.fromEntries(dailyFields.map((f) => [f.field_key, f]));
   const mfByKey = Object.fromEntries(monthlyFields.map((f) => [f.field_key, f]));
   const monthlyValues = data.monthlyReport || {};
+  // The columns current マスター categories use — nothing deleted there shows.
+  const ownedColumns = categoryColumnKeys(dailyFields, targetRows || []);
   const orderedDailyBody = dailyFields
     .filter(
       (f) =>
@@ -265,8 +267,9 @@ function buildDailyGridTable({ data, dailyFields, monthlyFields, targetRows }) {
         f.field_key !== "memo" &&
         // 問題なし has no column of its own (its record value stays; 完食 is ticked with it).
         f.field_key !== "mondai_nashi" &&
-        // Answer columns of categories added in マスター (e.g. 特記) stay off the report.
-        f.field_type !== "preset" &&
+        // Only columns a current マスター category uses (a category or option
+        // deleted there drops out; old leftover columns stay off).
+        ownedColumns.has(f.field_key) &&
         f.field_label !== PATIENT_SELECT_FIELD_LABEL
     )
     .sort((a, b) => a.order_index - b.order_index);
@@ -406,7 +409,7 @@ function buildDailyGridTable({ data, dailyFields, monthlyFields, targetRows }) {
 }
 
 // ---- Page 2: monthly tally table + numbered comment blocks + 総評 + footer ----
-function buildMonthlySectionTable({ data, dailyFields, monthlyFields, layout }) {
+function buildMonthlySectionTable({ data, dailyFields, monthlyFields, layout, targetRows }) {
   const reportLayout = layout || defaultLayout(monthlyFields);
   const dfByKey = Object.fromEntries(dailyFields.map((f) => [f.field_key, f]));
   const mfByKey = Object.fromEntries(monthlyFields.map((f) => [f.field_key, f]));
@@ -434,7 +437,11 @@ function buildMonthlySectionTable({ data, dailyFields, monthlyFields, layout }) 
   const tallyStartRow = row;
   // Comment blocks follow the マスター設定 layout (see reportLayout.js).
   const commentBlocks = visibleCommentBlocks(reportLayout);
-  const tallyRowKeys = Object.entries(TALLY_GROUPS).flatMap(([group, keys]) => keys.map((k) => [group, k]));
+  // 月次 tally rows: only items still used by a マスター category.
+  const tallyOwned = categoryColumnKeys(dailyFields, targetRows || []);
+  const tallyRowKeys = Object.entries(TALLY_GROUPS).flatMap(([group, keys]) =>
+    keys.filter((k) => tallyOwned.has(k)).map((k) => [group, k])
+  );
   const rowPlan = planCommentRows(tallyRowKeys.length, commentBlocks.length);
 
   for (let idx = 0; idx < rowPlan.totalRows; idx++) {
@@ -507,7 +514,7 @@ function buildReportPdfDocDefinition({ data, dailyFields, monthlyFields, layout,
     defaultStyle: { font: "NotoSansJP", fontSize: 8 },
     content: [
       buildDailyGridTable({ data, dailyFields, monthlyFields, targetRows }),
-      buildMonthlySectionTable({ data, dailyFields, monthlyFields, layout }),
+      buildMonthlySectionTable({ data, dailyFields, monthlyFields, layout, targetRows }),
     ],
   };
 }

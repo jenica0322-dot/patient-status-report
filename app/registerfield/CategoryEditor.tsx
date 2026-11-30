@@ -408,11 +408,11 @@ export default function CategoryEditor({
 
       <Form.Group className="mb-3">
         <Form.Label>報告書の表示</Form.Label>
-        <div>{toggle(display === "text", "テキスト", "チェック", (v) => switchDisplay(v ? "text" : "checkbox"))}</div>
+        <div>{toggle(display === "text", "文字表示", "チェックのみ", (v) => switchDisplay(v ? "text" : "checkbox"))}</div>
         <Form.Text muted>
           {display === "text"
-            ? `1つの列に選んだ名前を記入します${multiple ? "（複数は「、」区切り）" : ""}`
-            : "選択肢ごとの列にチェック（✓）を付けます"}
+            ? `報告書・Excelの1つの列に、選んだ言葉を記入します（例：うけとり → 玄関／家族／不在）${multiple ? "。複数は「、」区切り" : ""}`
+            : "報告書・Excelでは選択肢ごとの列に ✓ だけを付けます（言葉は記入しません。例：食べ残し → なし／半分／あり）"}
         </Form.Text>
       </Form.Group>
 
