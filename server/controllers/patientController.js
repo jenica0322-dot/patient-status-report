@@ -26,8 +26,15 @@ function parsePaging(query) {
   // fetching several known pages in parallel) can pass count=0 to skip the COUNT(*)
   // query, which is the more expensive half of every one of those requests.
   const skipCount = String(query.count || "") === "0";
-  return { page, limit, offset, q, belongArea, skipCount };
+  // Opt-in (qr_targets=1): only the 利用者QRコード tab sends it, so every other
+  // patient list (pickers, QR-scan lookup) is unchanged.
+  const qrTargets = String(query.qr_targets || "") === "1";
+  return { page, limit, offset, q, belongArea, skipCount, qrTargets };
 }
+
+// QR codes are listed/generated only for customers with a delivery plan from
+// this date up to now (tbl_delivery_Plan.plan_date).
+const QR_DELIVERY_PLAN_FROM = "2026-11-01";
 
 function mapCustomerRow(r) {
   return {
@@ -53,10 +60,20 @@ function mapCustomerRow(r) {
   };
 }
 
-async function fetchPatientsFromUsers({ page, limit, offset, q, belongArea, skipCount }) {
+async function fetchPatientsFromUsers({ page, limit, offset, q, belongArea, skipCount, qrTargets }) {
   const pool = getPool("users");
   const conditions = ["c.corporation_flag = 0"];
   const params = [];
+
+  if (qrTargets) {
+    params.push(QR_DELIVERY_PLAN_FROM);
+    conditions.push(`c.pat_id IN (
+      SELECT DISTINCT dp.pat_id
+      FROM public.tbl_delivery_plan dp
+      WHERE dp.plan_date >= $${params.length}
+        AND dp.plan_date <= NOW()
+    )`);
+  }
 
   if (belongArea) {
     params.push(belongArea);
