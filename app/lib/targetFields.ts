@@ -436,6 +436,8 @@ export const CHOICE_READINGS: Record<string, string[]> = {
   家族: ["かぞく"],
   不在: ["ふざい"],
   半分: ["はんぶん"],
+  // The recognizer often writes a lone 「なし」 as kanji.
+  なし: ["無し", "梨"],
   問題なし: ["もんだいなし", "問題無し"],
   食欲低下: ["しょくよくていか", "食欲"],
   "顔色・元気": ["かおいろげんき", "顔色", "元気"],

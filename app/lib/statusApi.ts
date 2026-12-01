@@ -49,6 +49,9 @@ export type FetchPatientsParams = {
   // an exact total/hasMore for this particular page (e.g. it already knows the page
   // count from an earlier request and is just fetching known pages in parallel).
   count?: false;
+  // QR code targets only: customers with a tbl_delivery_Plan row from 2026-11-01
+  // up to now (filtered server-side). Used by the 利用者QRコード tab.
+  qrTargets?: true;
 };
 
 // ===== Patients (read-only from mst_customer when PATIENTS_DB_SOURCE=users) =====
@@ -59,6 +62,7 @@ export async function fetchPatients(params: FetchPatientsParams = {}): Promise<P
   if (params.q) search.set("q", params.q);
   if (params.belong_area) search.set("belong_area", params.belong_area);
   if (params.count === false) search.set("count", "0");
+  if (params.qrTargets) search.set("qr_targets", "1");
   const qs = search.toString();
   const r = await fetch(`${API_BASE}/api/patients${qs ? `?${qs}` : ""}`, {
     cache: "no-store",

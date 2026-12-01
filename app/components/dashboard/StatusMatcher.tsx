@@ -227,6 +227,12 @@ function groupLeafOptions(options: GroupOption[]): GroupOption[] {
 
 // Spoken "done with this field" for a `multiple` picker (体調).
 const NEXT_FIELD_COMMAND = /^(次|つぎ|次へ|つぎへ|以上|いじょう|next)$/;
+// 「戻る」「次へ」 said on their own: press the 戻る / 次へ buttons. Tested
+// against normalizeAnswer() output with a polite ending removed.
+const BACK_NAV_COMMAND = /^(戻る|もどる|戻って|もどって|戻り|もどり|back)$/;
+const NEXT_NAV_COMMAND = /^(次へ|つぎへ|次|つぎ|next)$/;
+// 「戻ってください」「次へお願いします」
+const NAV_POLITE_ENDING = /(ください|下さい|お願いします|おねがいします|です|ます)$/;
 
 // 「コメント」 said on its own (optionally 「コメント入力」「コメントお願いします」):
 // starts comment dictation. Tested against normalizeAnswer() output.
@@ -318,7 +324,7 @@ const ANSWER_ENDING = /(が|は)?(ありました|あります|あり|でした|
 // This only accepts the utterance when every part of it is a choice: a part
 // either fuzzy-matches one choice as a whole, or is a choice label with at most
 // a couple of leftover characters (particles / endings). Otherwise it's a
-// sentence, and [] is returned so the caller treats it as a comment.
+// sentence, and [] is returned so the caller treats it as no answer.
 function matchVoiceChoicesMulti(utterance: string, choices: string[]): string[] {
   const labels = matchChoicesMulti(utterance, choices);
   if (!labels.length) return [];
@@ -474,6 +480,19 @@ function parseSpokenDate(utterance: string): { date?: string; month?: string } |
   return null;
 }
 
+// An identical final within this window is the recognizer repeating itself.
+const DUPLICATE_FINAL_MS = 1500;
+// A copy of an utterance already acted on (Chrome re-delivering it, or the
+// final result arriving after a quick answer) shows up within this window.
+const SAME_UTTERANCE_MS = 2500;
+// A short answer that exactly names a current choice (or よし/なし) is acted on
+// once the in-progress (interim) text has held still this long, instead of
+// waiting for the browser's own end-of-speech pause (often a second or more).
+const QUICK_ANSWER_STABLE_MS = 500;
+// Retries when the browser refuses to restart recognition right after it ended.
+const RESTART_RETRY_MS = 300;
+const RESTART_MAX_TRIES = 5;
+
 async function canRecordMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR || !navigator.mediaDevices?.getUserMedia) {
@@ -540,6 +559,11 @@ export default function StatusMatcher() {
   // Users voice search (async, resolved via PatientSelector's onExternalVoiceResult) —
   // the mic stays disabled for the duration of whichever is in flight.
   const [isSearching, setIsSearching] = useState(false);
+  // Read by the mic restart after a spoken question: that callback was created
+  // renders earlier, and a stale `isSearching === true` there used to leave
+  // the mic off for good (nothing heard until the mic button was pressed).
+  const isSearchingRef = useRef(false);
+  isSearchingRef.current = isSearching;
   const [fieldMenuOpen, setFieldMenuOpen] = useState(false);
   // Selected but not yet uploaded — local object URLs only, discarded unless 保存 is pressed.
   const [pendingPhotos, setPendingPhotos] = useState<{ id: number; file: File; url: string }[]>([]);
@@ -566,6 +590,24 @@ export default function StatusMatcher() {
   const recognitionRef = useRef<any>(null);
   const isListeningRef = useRef(false);
   const lastFinalRef = useRef<string>("");
+  // When lastFinalRef was set: an identical final is only a duplicate when it
+  // comes right after the first one (the recognizer double-firing), not when
+  // the user says the same thing again later (e.g. repeating after a miss).
+  const lastFinalAtRef = useRef(0);
+  // The last utterance acted on (folded, polite ending dropped) and when.
+  // Unlike lastFinalRef it is never reset on a category change: Chrome
+  // (Android especially) can deliver one utterance twice, and the copy must
+  // not answer the category the flow has just moved to (「なし」 on one item
+  // also answering the next one and skipping it).
+  const lastHandledRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
+  // When the last spoken prompt finished: an identical answer after a new
+  // question is a real answer to that question, not a copy.
+  const promptEndedAtRef = useRef(0);
+  // Increments per spoken prompt; see speak().
+  const speakSeqRef = useRef(0);
+  // The prompt the app is speaking (or last spoke), so the mic, which stays on
+  // during it, can tell the app's own voice from the user's answer.
+  const promptRef = useRef<{ text: string; active: boolean }>({ text: "", active: false });
   // Comment dictation (started by saying 「コメント」): while on, everything
   // spoken goes into the focused item's comment instead of being read as an
   // answer, until 「コメント終了」. The ref is read from the long-lived
@@ -903,7 +945,8 @@ export default function StatusMatcher() {
   };
 
   // Each category's own 「なし」 (no issue with that question only).
-  const noneOptionOf = (group: GroupTargetField) => groupLeafOptions(group.options).find((o) => o.label === "なし");
+  const isNoneOption = (o: GroupOption) => o.label === "なし";
+  const noneOptionOf = (group: GroupTargetField) => groupLeafOptions(group.options).find(isNoneOption);
 
   // Applied to `next` (in place) just before `option` is picked:
   // - An issue (anything but 「なし」) in a category after 食べ残し means not
@@ -1049,26 +1092,81 @@ export default function StatusMatcher() {
     // pickAnswerAlternative. The top guess ([0]) is unchanged.
     rec.maxAlternatives = 5;
 
+    // Quick answers: a result whose interim text is already an exact answer is
+    // handled once it holds still (QUICK_ANSWER_STABLE_MS); its later final is
+    // then skipped so the answer isn't applied twice. Per instance.
+    let committedIndex = -1;
+    let pending: { index: number; text: string; timer: ReturnType<typeof setTimeout> } | null = null;
+    const clearPending = () => {
+      if (pending) clearTimeout(pending.timer);
+      pending = null;
+    };
+
+    // Results that began while the app was speaking a prompt: they hold the
+    // app's own voice (and maybe the user's answer right after it).
+    let maxSeenIndex = -1;
+    const echoIndexes = new Set<number>();
+
     rec.onresult = (e: any) => {
       let interim = "";
+      let lastInterim: { index: number; text: string } | null = null;
       for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (i > maxSeenIndex) {
+          maxSeenIndex = i;
+          if (isPromptEcho()) echoIndexes.add(i);
+        }
         const chunk = e.results[i][0].transcript.trim();
+        if (echoIndexes.has(i)) {
+          if (!e.results[i].isFinal) continue; // don't show / act on the echo
+          // Keep only what was said after the prompt (「体調 ふらつき」 → 「ふらつき」).
+          const rest = stripPromptEcho(chunk);
+          if (rest) handleFinalTranscript(rest, []);
+          continue;
+        }
         if (e.results[i].isFinal) {
+          // A final means the utterance ended — a quick answer still waiting
+          // belongs to it (Chrome may report the final at another index), so
+          // never let that timer act on it a second time.
+          clearPending();
+          if (i === committedIndex) continue; // already handled from its interim
           const alternatives: string[] = [];
           for (let j = 1; j < e.results[i].length; j++) {
             const alt = e.results[i][j]?.transcript?.trim();
             if (alt) alternatives.push(alt);
           }
           handleFinalTranscript(chunk, alternatives);
-        } else interim += chunk;
+        } else if (i !== committedIndex) {
+          interim += chunk;
+          lastInterim = { index: i, text: chunk };
+        }
       }
       setTranscript(interim);
+
+      if (lastInterim && isQuickAnswer(lastInterim.text)) {
+        if (pending?.index === lastInterim.index && pending.text === lastInterim.text) return;
+        clearPending();
+        const { index, text } = lastInterim;
+        pending = {
+          index,
+          text,
+          timer: setTimeout(() => {
+            pending = null;
+            if (recognitionRef.current !== rec || !isListeningRef.current) return;
+            committedIndex = index;
+            setTranscript("");
+            handleFinalTranscript(text, []);
+          }, QUICK_ANSWER_STABLE_MS),
+        };
+      } else if (lastInterim) {
+        clearPending(); // still talking (or not an exact answer) — wait for the final
+      }
     };
 
     // The browser ended this session on its own (e.g. after a pause in speech) —
     // it's already fully torn down at this point, so it's safe to start a new one.
     rec.onend = () => {
-      if (isListeningRef.current) startFreshRecognition();
+      clearPending();
+      if (isListeningRef.current && recognitionRef.current === rec) startFreshRecognition();
     };
     rec.onerror = (ev: any) => {
       console.warn("Speech error:", ev?.error);
@@ -1088,22 +1186,81 @@ export default function StatusMatcher() {
     return rec;
   };
 
-  const startFreshRecognition = () => {
+  // Restarts listening. The browser sometimes refuses start() right after the
+  // previous session ended; that used to leave the mic looking on while
+  // nothing was heard, so retry a few times before giving up visibly.
+  const startFreshRecognition = (attempt = 0) => {
     if (!isListeningRef.current) return;
     try {
       recognitionRef.current = createRecognition();
       recognitionRef.current.start();
     } catch (err) {
       console.warn("voice restart failed:", err);
+      // While a prompt is playing (Android can refuse the mic then), keep
+      // retrying without using up the attempts.
+      const next = isPromptEcho() ? attempt : attempt + 1;
+      if (next < RESTART_MAX_TRIES) {
+        setTimeout(() => startFreshRecognition(next), RESTART_RETRY_MS);
+      } else {
+        stopAll();
+        setStatusMsg("❌ 音声認識を再開できませんでした。マイクボタンを押してください。");
+      }
     }
   };
 
-  const handleStartListening = async () => {
-    if (isListeningRef.current || isSearching) return;
-    if (!(await canRecordMic())) return;
+  // True while the app's prompt is being spoken (queued or audible). Checked
+  // against the speech engine too, since its onend sometimes never fires.
+  const isPromptEcho = (): boolean => {
+    if (!promptRef.current.active) return false;
+    const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+    return !!synth && (synth.speaking || synth.pending);
+  };
+
+  // A result that began during the prompt: drop the prompt's own words and
+  // return what the user said after it, or "" when it's only the echo (or
+  // can't be told apart from it — never risk acting on the app's own voice,
+  // e.g. a misheard category name re-opening the category in a loop).
+  const stripPromptEcho = (heard: string): string => {
+    const prompt = promptRef.current.text.trim();
+    const t = heard.trim();
+    if (!prompt) return t;
+    if (t.startsWith(prompt)) return t.slice(prompt.length).replace(/^[\s、。,.，．]+/, "");
+    const ft = foldChoiceText(t);
+    const fp = foldChoiceText(prompt);
+    if (fp && ft.startsWith(fp)) return ft.slice(fp.length);
+    return "";
+  };
+
+  // True when an in-progress utterance is already, word for word, an answer
+  // to what's on screen: one of the active choices, 次へ, or よし/なし on a
+  // checkbox field. Only these are acted on before the final result.
+  const isQuickAnswer = (text: string): boolean => {
+    if (!text || commentModeRef.current || !selectedPatientRef.current) return false;
+    // 「戻る」「次へ」 on their own are complete commands too.
+    const word = normalizeAnswer(text).replace(/[.]+$/, "");
+    if (stepNavRef.current.shown && (BACK_NAV_COMMAND.test(word) || NEXT_NAV_COMMAND.test(word))) return true;
+    const choices = activeTargetChoices();
+    if (choices.length) {
+      const spoken = foldChoiceText(text).replace(ANSWER_ENDING, "");
+      if (!spoken) return false;
+      if (choices.some((c) => choiceSpellings(c).some((sp) => foldChoiceText(sp) === spoken))) return true;
+      const group = getGroupTargetFields().find((g) => g.field_key === focusKeyRef.current);
+      return !!group?.multiple && NEXT_FIELD_COMMAND.test(normalizeJa(text));
+    }
+    const focused = fields.find((f) => f.field_key === focusKeyRef.current);
+    return focused?.field_type === "checkbox" && isCheckboxAnswer(text);
+  };
+
+  const handleStartListening = async (resume: boolean = false) => {
+    if (isListeningRef.current || isSearchingRef.current) return;
+    // The permission check only matters when the user presses the mic; when
+    // resuming after a spoken question it just delays listening, and the
+    // first words of the answer were lost while it ran.
+    if (!resume && !(await canRecordMic())) return;
 
     setTranscript("");
-    setStatusMsg("");
+    // Resuming after a prompt keeps the prompt / last result on screen.
+    if (!resume) setStatusMsg("");
     setMatchStatus("none");
     setMatches([]);
 
@@ -1140,26 +1297,51 @@ export default function StatusMatcher() {
     setValues((v) => ({ ...v, [key]: { ...(v[key] || {}), value } }));
   };
 
-  // Speaks a prompt aloud, then resumes the mic once it's done (used for both
-  // the per-field question and the final save confirmation). Recognition is
-  // paused for the duration of the speech — otherwise it can hear the app's
-  // own TTS voice come back through the speaker and mistake it for an answer.
+  // Speaks a prompt aloud (the per-field question and the final save
+  // confirmation). If the mic is already on it stays on: stopping it here and
+  // restarting after the prompt left a 0.5–1.5 s gap (an Android beep) right
+  // when people answer, so the answer was lost or cut off. What the mic hears
+  // while the prompt plays is the app's own voice; createRecognition drops it
+  // (see isPromptEcho / stripPromptEcho). If the mic was off, it starts once
+  // the prompt is done, as before.
   const speak = (text: string) => {
+    // Chrome sometimes never fires the utterance's onend (or fires it late),
+    // which left the mic off after a question. Resume on whichever comes
+    // first: onend/onerror, or a fallback based on the prompt's length.
+    // Only the latest prompt resumes: one cut off by a newer prompt (its
+    // onerror "interrupted", or its fallback timer) must not turn the mic on
+    // while the newer one is still being spoken.
+    const seq = ++speakSeqRef.current;
+    let resumed = false;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
     const resumeListening = () => {
-      if (flowPhaseRef.current !== "off") handleStartListening();
+      if (resumed) return;
+      resumed = true;
+      if (fallback) clearTimeout(fallback);
+      if (seq !== speakSeqRef.current) return;
+      promptRef.current = { ...promptRef.current, active: false };
+      promptEndedAtRef.current = Date.now();
+      if (flowPhaseRef.current !== "off") void handleStartListening(true);
     };
     const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
     if (!synth) {
       resumeListening();
       return;
     }
-    if (isListeningRef.current) stopAll();
     synth.cancel();
+    promptRef.current = { text, active: true };
+    setTranscript("");
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = "ja-JP";
     utter.onend = resumeListening;
     utter.onerror = resumeListening;
     synth.speak(utter);
+    // Never resume while the prompt is still audible (the mic would hear it).
+    const resumeWhenQuiet = () => {
+      if (synth.speaking) fallback = setTimeout(resumeWhenQuiet, 500);
+      else resumeListening();
+    };
+    fallback = setTimeout(resumeWhenQuiet, 2000 + text.length * 300);
   };
 
   // Moves the auto-flow to `field`: focuses it, resets the per-answer match
@@ -1386,6 +1568,19 @@ export default function StatusMatcher() {
   // The last category is the end.
   const canGoNext = !savingRecord && !!nextNavStep();
 
+  // Latest 戻る / 次へ button state and handlers, for the voice commands
+  // 「戻る」「次へ」: the recognition callback was created renders earlier, so
+  // it must not call goBackStep / goNextStep directly (they read the focus
+  // and values of the render they came from). Updated every render.
+  const stepNavRef = useRef({ shown: false, canGoBack: false, canGoNext: false, back: goBackStep, next: goNextStep });
+  stepNavRef.current = {
+    shown: !!selectedPatient && navSteps.length > 0,
+    canGoBack,
+    canGoNext,
+    back: goBackStep,
+    next: goNextStep,
+  };
+
   // Starts the sequential Target Field auto-flow from the first not-skipped
   // Target Field entry (same entries, same order as the 対象フィールド dropdown)
   // — called once a patient is newly selected (QR/voice/manual pick).
@@ -1555,7 +1750,7 @@ export default function StatusMatcher() {
     }
     // 体調 (multiple choice): every option named is added to what's already
     // picked — several can be said at once — and 「…取り消し」 unselects. The
-    // flow stays on this field until 次へ.
+    // flow stays on this field until 次へ, or until 「なし」 is picked.
     if (activeGroup?.multiple) {
       const folded = foldChoiceText(rawFinal);
       const removing = MULTI_REMOVE_SUFFIX.test(folded);
@@ -1588,6 +1783,15 @@ export default function StatusMatcher() {
       setValues(next);
       setMatchStatus("match");
       const names = leaves.map((o) => `「${o.label}」`).join("");
+      // 「なし」 picked: it clears every other choice here, so the field is
+      // answered — move on, same as tapping it.
+      const none = leaves.find(isNoneOption);
+      if (!removing && none && isGroupOptionSelected(none, next)) {
+        setStatusMsg(`${activeGroup.field_label}: ${names}を記録しました`);
+        continueVoiceFlow();
+        advanceAfterSelection(activeGroup.field_key, next);
+        return true;
+      }
       setStatusMsg(
         `${activeGroup.field_label}: ${names}を${removing ? "外しました" : "記録しました"}（続けて選択できます・「次へ」で次の項目へ）`
       );
@@ -1717,8 +1921,24 @@ export default function StatusMatcher() {
     const rawFinal = pickAnswerAlternative(text.trim(), alternatives);
     if (!rawFinal) return;
 
-    if (rawFinal === lastFinalRef.current) return;
+    const now = Date.now();
+    if (rawFinal === lastFinalRef.current && now - lastFinalAtRef.current < DUPLICATE_FINAL_MS) return;
+    // The same words again right after acting on them, with no new question
+    // asked in between, are a re-delivered copy of that utterance — drop it
+    // even if the flow has moved on (which resets lastFinalRef).
+    const handledKey = foldChoiceText(rawFinal).replace(ANSWER_ENDING, "");
+    const last = lastHandledRef.current;
+    if (
+      handledKey &&
+      handledKey === last.text &&
+      now - last.at < SAME_UTTERANCE_MS &&
+      promptEndedAtRef.current <= last.at
+    ) {
+      return;
+    }
+    lastHandledRef.current = { text: handledKey, at: now };
     lastFinalRef.current = rawFinal;
+    lastFinalAtRef.current = now;
 
     const low = rawFinal.toLowerCase();
     const spokenCommand = normalizeAnswer(rawFinal);
@@ -1777,6 +1997,32 @@ export default function StatusMatcher() {
       return;
     }
 
+    // 「戻る」「次へ」: the same as pressing the 戻る / 次へ buttons — unless
+    // the current category has a choice by that exact name, which wins.
+    {
+      const navWord = spokenCommand.replace(/[.]+$/, "").replace(NAV_POLITE_ENDING, "");
+      const isBack = BACK_NAV_COMMAND.test(navWord);
+      const isNext = NEXT_NAV_COMMAND.test(navWord);
+      const isChoice = activeTargetChoices().some((c) => foldChoiceText(c) === foldChoiceText(navWord));
+      if ((isBack || isNext) && !isChoice) {
+        const nav = stepNavRef.current;
+        if (!nav.shown) {
+          setStatusMsg(selectedPatientRef.current ? "この画面では「戻る」「次へ」は使えません" : "先に利用者を選択してください");
+          return;
+        }
+        if (isBack ? !nav.canGoBack : !nav.canGoNext) {
+          setStatusMsg(isBack ? "これより前の項目はありません" : "これより後の項目はありません（保存は「保存」）");
+          return;
+        }
+        // A spoken command keeps the voice flow going (the next category is
+        // announced), as with any other answer given by voice.
+        continueVoiceFlow();
+        if (isBack) nav.back();
+        else nav.next();
+        return;
+      }
+    }
+
     // A clear "よし"/"なし"-style answer to a focused checkbox field is exactly
     // that — handle it before the date/field-switch/patient checks below, which
     // could otherwise claim it (e.g. "なし" partially matching a label like
@@ -1811,7 +2057,7 @@ export default function StatusMatcher() {
     // Same for an answer naming one of the choices shown for the active
     // click-choice Target Field (食べ残し / 体調 / うけとり) — e.g. "半分" answers
     // 食べ残し rather than jumping to the hidden 半分 column field. Only a short
-    // answer counts; a sentence falls through and becomes a comment below.
+    // answer counts; a sentence falls through and is rejected below.
     if (selectedPatientRef.current && answerTargetChoice(rawFinal)) return;
 
     // A slightly misheard category name (not any of the current choices).
@@ -1883,7 +2129,8 @@ export default function StatusMatcher() {
     // 半分, 完食, …) never becomes the displayed Target Field. If that column
     // belongs to the current field, it's taken as the answer (完食 → なし, …).
     // Anything else said here — a sentence, or one that merely contains a
-    // column name — is a comment for the item in focus.
+    // column name — is not an answer and is ignored (never written into the
+    // comment unless comment dictation was asked for).
     if (pickerFields.length) {
       const hiddenMatch = bestFieldMatch(rawFinal, fields);
       // Only the column name said on its own (not inside a sentence) counts.
@@ -1900,7 +2147,9 @@ export default function StatusMatcher() {
         const leaf = leaves.length === 1 ? leaves[0] : undefined;
         if (leaf && selectedPatientRef.current && answerTargetChoice(leaf.label)) return;
       }
-      if (!appendVoiceComment(rawFinal)) setStatusMsg("候補に一致しませんでした");
+      // Not an answer: say so, and leave the comment untouched. Comments are
+      // only written when asked for (「コメント」 dictation / 「コメント …」).
+      setStatusMsg(`「${rawFinal}」は候補に一致しませんでした（コメントは「コメント」と言ってから話してください）`);
       return;
     }
 
@@ -2288,8 +2537,16 @@ export default function StatusMatcher() {
                                   }
                                   selectGroupOption(focusGroupField, o);
                                   // A single-choice pick answers the field, so move
-                                  // on to the next one without needing 次へ.
-                                  if (!focusGroupField.multiple && !o.next) advanceAfterSelection(focusGroupField.field_key, valuesRef.current);
+                                  // on to the next one without needing 次へ. On a
+                                  // multiple-choice field (体調), turning on 「なし」
+                                  // does too — it clears the others, so nothing
+                                  // more can be picked there.
+                                  if (
+                                    (!focusGroupField.multiple && !o.next) ||
+                                    (focusGroupField.multiple && isNoneOption(o) && isGroupOptionSelected(o, valuesRef.current))
+                                  ) {
+                                    advanceAfterSelection(focusGroupField.field_key, valuesRef.current);
+                                  }
                                 }}
                               >
                                 <span
@@ -2461,7 +2718,7 @@ export default function StatusMatcher() {
       <div className={styles.controls}>
         <button
           className={`${styles.micButton} ${isListening ? styles.isListening : ""}`}
-          onClick={isListening ? handleStopListening : handleStartListening}
+          onClick={isListening ? handleStopListening : () => void handleStartListening()}
           aria-label={isListening ? "リスニング停止" : "リスニング開始"}
           disabled={isSearching}
         >

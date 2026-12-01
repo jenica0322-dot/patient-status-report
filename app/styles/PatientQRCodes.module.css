@@ -1,0 +1,109 @@
+/* app/styles/PatientQRCodes.module.css */
+
+.settings {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+  gap: 1rem;
+  align-items: end;
+  padding: 1rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.5rem;
+  background: var(--bs-tertiary-bg);
+}
+
+.sizeBox {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.toolbar .count {
+  margin-left: auto;
+}
+
+/* Preview grid: column count comes from the 列数 setting, capped on smaller screens. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(var(--qr-cols), minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 991.98px) {
+  .settings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid {
+    grid-template-columns: repeat(var(--qr-cols-md), minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 575.98px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .grid {
+    grid-template-columns: repeat(var(--qr-cols-sm), minmax(0, 1fr));
+  }
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 1rem 0.75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.5rem;
+  background: var(--bs-body-bg);
+  box-shadow: 0 2px 8px rgba(13, 110, 253, 0.08);
+  text-align: center;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.card.selected {
+  border-color: var(--bs-primary);
+  box-shadow: 0 0 0 1px var(--bs-primary), 0 2px 8px rgba(13, 110, 253, 0.15);
+}
+
+.card.disabled {
+  cursor: default;
+}
+
+.check {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+}
+
+.download {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+}
+
+.name {
+  font-weight: 700;
+  word-break: break-all;
+  padding: 0 1.75rem;
+}
+
+/* Fixed width from the size slider; never wider than the card, square kept. */
+.qr {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  margin-top: 0.5rem;
+}
