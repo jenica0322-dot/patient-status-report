@@ -1,3 +1,4 @@
+const { withSama } = require("./honorific");
 // server/lib/xlsxReportBuilder.js
 // Builds a printable .xlsx that mirrors the 状況記録表兼報告書 layout:
 // header block -> daily grid (color-coded by group) -> monthly tally table ->
@@ -158,7 +159,7 @@ async function buildReportWorkbook({ data, dailyFields, monthlyFields, layout, t
   // ---- Header block: 利用者名/記録月, 配送担当/食事内容, 利用回数/連絡方法, 報告先/先方担当者/記入者 ----
   const [y, m] = data.yearMonth.split("-");
   mergeAndStyle(ws, row, 1, row, 2, "利用者名", { bold: true, fill: NAVY, color: WHITE, wrap: false });
-  mergeAndStyle(ws, row, 3, row, 7, data.patient.name || "", { align: "left", wrap: false });
+  mergeAndStyle(ws, row, 3, row, 7, withSama(data.patient.name), { align: "left", wrap: false });
   mergeAndStyle(ws, row, 8, row, 9, "記録月", { bold: true, fill: NAVY, color: WHITE, wrap: false });
   mergeAndStyle(ws, row, 10, row, COLS, `${Number(y)}年　${Number(m)}月`, { align: "left", wrap: false });
   row++;

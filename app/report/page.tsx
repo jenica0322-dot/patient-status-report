@@ -46,6 +46,7 @@ import {
   planCommentRows,
   planFooterRows,
 } from "../lib/reportLayout";
+import { withSama } from "@/app/lib/honorific";
 
 // A layout item's options in the shape <Checklist> takes.
 function optionsField(fieldKey: string, label: string, options: string[]): ReportField {
@@ -184,7 +185,7 @@ export default function ReportPage() {
       const patient = await findPatientByTargetUserId(targetUserId);
       if (patient) {
         setViewPatient({ id: patient.id, name: patient.name });
-        setQrMsg({ ok: true, text: `${patient.name} を表示しています` });
+        setQrMsg({ ok: true, text: `${withSama(patient.name)} を表示しています` });
       } else {
         setQrMsg({ ok: false, text: `ID ${targetUserId} の利用者が見つかりませんでした` });
       }
@@ -905,7 +906,7 @@ export default function ReportPage() {
                       利用者名
                     </td>
                     <td className={styles.valueCell} colSpan={5}>
-                      {report.patient.name}
+                      {withSama(report.patient.name)}
                     </td>
                     <td className={styles.labelCell} colSpan={2}>
                       記録月
@@ -1175,7 +1176,7 @@ export default function ReportPage() {
       <Modal show={showGallery} onHide={() => setShowGallery(false)} centered size="xl" scrollable>
         <Modal.Header closeButton>
           <Modal.Title>
-            写真一覧 {report?.patient?.name ? `｜${report.patient.name}` : ""}
+            写真一覧 {report?.patient?.name ? `｜${withSama(report.patient.name)}` : ""}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body>

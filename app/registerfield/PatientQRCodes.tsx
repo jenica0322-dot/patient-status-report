@@ -18,6 +18,7 @@ import { Card, Form, Button, Spinner, Alert, InputGroup } from "react-bootstrap"
 import { Search, Printer, Download, CheckCircleFill, Circle } from "react-bootstrap-icons";
 import { fetchPatients, fetchPatientAreas, Patient, PatientArea } from "@/app/lib/statusApi";
 import styles from "@/app/styles/PatientQRCodes.module.css";
+import { withSama } from "@/app/lib/honorific";
 
 const PAGE_SIZE = 30;
 const PNG_SIZE = 512; // PNG download resolution
@@ -234,7 +235,7 @@ export default function PatientQRCodes() {
     const { header, perPage, columns, showId } = settings;
     const size = effectiveSize;
     const card = (q: QrEntry) =>
-      `<div class="card"><div class="name">${escapeHtml(q.name)}</div>${
+      `<div class="card"><div class="name">${escapeHtml(withSama(q.name))}</div>${
         showId ? `<div class="id">ID: ${escapeHtml(q.patId)}</div>` : ""
       }<img src="${q.svgUrl}" width="${size}" height="${size}" alt="" /></div>`;
     const headerHtml = header.trim() ? `<h1>${escapeHtml(header.trim())}</h1>` : "";
@@ -421,7 +422,7 @@ export default function PatientQRCodes() {
                   onClick={() => q.svgUrl && toggle(q)}
                   role="checkbox"
                   aria-checked={checked}
-                  aria-label={`${q.name}を印刷対象にする`}
+                  aria-label={`${withSama(q.name)}を印刷対象にする`}
                   tabIndex={q.svgUrl ? 0 : -1}
                   onKeyDown={(e) => {
                     if ((e.key === " " || e.key === "Enter") && q.svgUrl) {
@@ -451,7 +452,7 @@ export default function PatientQRCodes() {
                   >
                     <Download />
                   </Button>
-                  <div className={styles.name}>{q.name}</div>
+                  <div className={styles.name}>{withSama(q.name)}</div>
                   {q.kana && <div className="small text-muted text-break">{q.kana}</div>}
                   {settings.showId && <div className="small text-muted">ID: {q.patId}</div>}
                   {q.svgUrl ? (

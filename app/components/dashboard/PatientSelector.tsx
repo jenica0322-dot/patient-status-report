@@ -13,6 +13,7 @@ import styles from "@/app/styles/PatientSelector.module.css";
 import { usePatient } from "@/app/context/PatientContext";
 import { fetchPatients, fetchPatientAreas, Patient, PatientArea } from "@/app/lib/statusApi";
 import { normalizeVoiceText, normalizeSpokenDigits } from "@/app/lib/voiceText";
+import { withSama } from "@/app/lib/honorific";
 
 const PAGE_SIZE = 30;
 // Voice matching fetches its own candidate pages separately from the visible list
@@ -180,8 +181,8 @@ export default function PatientSelector({
   const handleSelect = (p: Patient) => {
     selectPatient(p);
     setOpen(false);
-    setVoiceStatus(`${p.name} を選択しました`);
-    onExternalVoiceResult?.({ matched: true, message: `${p.name} を選択しました`, patient: p });
+    setVoiceStatus(`${withSama(p.name)} を選択しました`);
+    onExternalVoiceResult?.({ matched: true, message: `${withSama(p.name)} を選択しました`, patient: p });
   };
 
   const trySelectByVoiceText = async (spokenRaw: string) => {
@@ -307,7 +308,7 @@ export default function PatientSelector({
       >
         <PersonCircle size={15} />
         <span className={styles.triggerText}>
-          {selectedPatient ? selectedPatient.name : "利用者を選択してください"}
+          {selectedPatient ? withSama(selectedPatient.name) : "利用者を選択してください"}
         </span>
         <ChevronDown size={14} className={`${styles.chevron} ${open ? styles.chevronOpen : ""}`} />
       </button>
@@ -388,7 +389,7 @@ export default function PatientSelector({
                         handleSelect(p);
                       }}
                     >
-                      <span className={styles.itemName}>{p.name}</span>
+                      <span className={styles.itemName}>{withSama(p.name)}</span>
                       <span className={styles.itemMeta}>
                         pat_id {p.pat_id ?? p.id}
                         {p.belong_area_name ? ` ・ ${p.belong_area_name}` : ""}
