@@ -10,6 +10,9 @@ const app = next({ dev: isDev });
 const handle = app.getRequestHandler();
 
 app.prepare().then(async () => {
+  // Photo folder (IMG_DIR): created if missing, and reported in the log.
+  require("./lib/imageStore").ensureImgDir();
+
   const server = express();
 
   server.use(bodyParser.json());

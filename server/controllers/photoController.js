@@ -1,5 +1,6 @@
 const pool = require('../db/db');
 const { stampPhoto } = require('../lib/photoTimestamp');
+const imageStore = require('../lib/imageStore');
 
 // Finds the status_records row for this patient+day (or patient+month), creating
 // an empty one if it doesn't exist yet — photos can be attached before the user
@@ -75,17 +76,46 @@ const uploadPhotos = async (req, res) => {
     }
     const filename = (file.originalname || "photo").replace(/\.[^./\\]*$/, "") + ".jpg";
 
-    const photo = await pool.tx(async (client) => {
-      await client.query(`DELETE FROM status_record_photos WHERE status_record_id = $1`, [recordId]);
-      const result = await client.query(
-        `INSERT INTO status_record_photos
-           (status_record_id, patient_id, mime_type, original_filename, file_size, file_data, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)
-         RETURNING id, original_filename, created_at`,
-        [recordId, patient_id, stamped.mimetype, filename, stamped.buffer.length, stamped.buffer, stampedAt]
-      );
-      return toPhotoDto(result.rows[0]);
-    });
+    // With IMG_DIR set, the image goes to a file there and the row keeps only
+    // its relative path; otherwise it's stored in the row itself (file_data).
+    const filePath = imageStore.isEnabled()
+      ? await imageStore.savePhotoFile(stamped.buffer, patient_id, stampedAt)
+      : null;
+
+    let photo;
+    let replacedFiles = [];
+    try {
+      photo = await pool.tx(async (client) => {
+        const old = await client.query(
+          `DELETE FROM status_record_photos WHERE status_record_id = $1 RETURNING file_path`,
+          [recordId]
+        );
+        replacedFiles = old.rows.map((r) => r.file_path).filter(Boolean);
+        const result = await client.query(
+          `INSERT INTO status_record_photos
+             (status_record_id, patient_id, mime_type, original_filename, file_size, file_data, file_path, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           RETURNING id, original_filename, created_at`,
+          [
+            recordId,
+            patient_id,
+            stamped.mimetype,
+            filename,
+            stamped.buffer.length,
+            filePath ? null : stamped.buffer,
+            filePath,
+            stampedAt,
+          ]
+        );
+        return toPhotoDto(result.rows[0]);
+      });
+    } catch (e) {
+      // Nothing was recorded — don't leave the new file behind.
+      await imageStore.removePhotoFile(filePath);
+      throw e;
+    }
+    // The photo it replaced is gone from the database now; remove its file too.
+    await Promise.all(replacedFiles.map(imageStore.removePhotoFile));
 
     res.json({ record_id: recordId, photos: [photo] });
   } catch (e) {
@@ -154,12 +184,13 @@ const getReportPhotos = async (req, res) => {
   }
 };
 
-// GET /api/photos/:id — streams the raw image bytes.
+// GET /api/photos/:id — streams the raw image bytes, from IMG_DIR for photos
+// stored as files, or from the row for older photos stored in the database.
 const getPhotoFile = async (req, res) => {
   try {
     const { id } = req.params;
     const result = await pool.query(
-      `SELECT mime_type, file_data FROM status_record_photos WHERE id = $1`,
+      `SELECT mime_type, file_data, file_path FROM status_record_photos WHERE id = $1`,
       [id]
     );
     const row = result.rows[0];
@@ -167,6 +198,18 @@ const getPhotoFile = async (req, res) => {
 
     res.setHeader("Content-Type", row.mime_type || "application/octet-stream");
     res.setHeader("Cache-Control", "private, max-age=86400");
+    if (row.file_path) {
+      if (!imageStore.isEnabled()) {
+        console.error(`getPhotoFile: photo ${id} is a file (${row.file_path}) but IMG_DIR is not set`);
+        return res.status(500).json({ error: "IMG_DIR is not set" });
+      }
+      return res.sendFile(imageStore.absolutePath(row.file_path), (err) => {
+        if (!err) return;
+        console.error(`getPhotoFile: photo ${id} file ${row.file_path}:`, err.message);
+        if (!res.headersSent) res.status(err.code === "ENOENT" ? 404 : 500).end();
+      });
+    }
+    if (!row.file_data) return res.status(404).end();
     res.send(row.file_data);
   } catch (e) {
     console.error("getPhotoFile error:", e);
@@ -179,10 +222,11 @@ const deletePhoto = async (req, res) => {
   try {
     const { id } = req.params;
     const result = await pool.query(
-      `DELETE FROM status_record_photos WHERE id = $1 RETURNING id`,
+      `DELETE FROM status_record_photos WHERE id = $1 RETURNING id, file_path`,
       [id]
     );
     if (!result.rows[0]) return res.status(404).json({ error: "not found" });
+    await imageStore.removePhotoFile(result.rows[0].file_path);
     res.json({ ok: true });
   } catch (e) {
     console.error("deletePhoto error:", e);
