@@ -14,6 +14,7 @@ import {
   GearFill,
 } from "react-bootstrap-icons";
 import styles from "@/app/styles/SideBar.module.css";
+import { withSama } from "@/app/lib/honorific";
 
 type SideBarProps = {
   employee_name: string;
@@ -55,8 +56,8 @@ const SideBar: React.FC<SideBarProps> = ({
       </div>
 
       {patient_name && (
-        <div className={styles.patientCard} title={`利用者: ${patient_name}`}>
-          利用者: <strong>{patient_name}</strong>
+        <div className={styles.patientCard} title={`利用者: ${withSama(patient_name)}`}>
+          利用者: <strong>{withSama(patient_name)}</strong>
         </div>
       )}
 

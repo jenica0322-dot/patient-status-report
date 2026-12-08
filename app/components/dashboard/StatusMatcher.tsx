@@ -22,6 +22,7 @@ import QRScanner from "@/app/components/dashboard/QRScanner";
 import { normalizeSpokenDigits, toHiragana } from "@/app/lib/voiceText";
 import { findPatientByTargetUserId, parseTargetUserId } from "@/app/lib/qrTargetUser";
 import { consumeVoiceFlowResume, markVoiceFlowResume } from "@/app/lib/voiceFlowResume";
+import { withSama } from "@/app/lib/honorific";
 import {
   getGroupTargetFields,
   NO_ISSUES_KEY,
@@ -833,7 +834,7 @@ export default function StatusMatcher() {
         // selection, so don't leave a "qr" mark for a later manual pick.
         if (patient.id !== selectedPatientRef.current?.id) patientSelectSourceRef.current = "qr";
         selectPatient(patient);
-        setStatusMsg(`✅ ${patient.name} を選択しました`);
+        setStatusMsg(`✅ ${withSama(patient.name)} を選択しました`);
       } else {
         setStatusMsg(`❌ ID ${targetUserId} の利用者が見つかりませんでした`);
       }

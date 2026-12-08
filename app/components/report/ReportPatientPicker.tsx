@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Search, PersonCircle } from "react-bootstrap-icons";
 import { fetchPatients, Patient } from "@/app/lib/statusApi";
 import styles from "@/app/styles/MonthlyReportGrid.module.css";
+import { withSama } from "@/app/lib/honorific";
 
 const PAGE_SIZE = 50;
 
@@ -81,7 +82,7 @@ export default function ReportPatientPicker({ value, onChange, className = "" }:
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {value ? value.name : <span className="text-muted fw-normal">対象者を選択</span>}
+        {value ? withSama(value.name) : <span className="text-muted fw-normal">対象者を選択</span>}
       </button>
       {open && (
         <div className={styles.patientPickerPanel}>
@@ -115,7 +116,7 @@ export default function ReportPatientPicker({ value, onChange, className = "" }:
                 }}
               >
                 <PersonCircle size={14} className="flex-shrink-0" />
-                <span>{p.name}</span>
+                <span>{withSama(p.name)}</span>
                 {p.pat_id != null && <span className={styles.patientPickerId}>{p.pat_id}</span>}
               </button>
             ))}

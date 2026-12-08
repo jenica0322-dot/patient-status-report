@@ -1,3 +1,4 @@
+const { withSama } = require("./honorific");
 // server/lib/pdfReportBuilder.js
 // Builds a printable PDF that mirrors the 状況記録表兼報告書 layout produced by
 // xlsxReportBuilder.js: header block -> daily grid (color-coded by group) ->
@@ -285,7 +286,7 @@ function buildDailyGridTable({ data, dailyFields, monthlyFields, targetRows }) {
   // ---- Header block: 利用者名/記録月, 配送担当/食事内容, 利用回数/連絡方法, 報告先/先方担当者/記入者 ----
   const [y, m] = data.yearMonth.split("-");
   mergeAndStyle(row, 1, row, 2, "利用者名", { bold: true, fill: COLORS.NAVY, color: COLORS.WHITE });
-  mergeAndStyle(row, 3, row, 7, data.patient.name || "", { align: "left" });
+  mergeAndStyle(row, 3, row, 7, withSama(data.patient.name), { align: "left" });
   mergeAndStyle(row, 8, row, 9, "記録月", { bold: true, fill: COLORS.NAVY, color: COLORS.WHITE });
   mergeAndStyle(row, 10, row, DAILY_COLS, `${Number(y)}年　${Number(m)}月`, { align: "left" });
   row++;

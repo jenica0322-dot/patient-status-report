@@ -4,8 +4,9 @@ const MAX_FILES = 10;
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB per photo
 
 // Memory storage — photos are small enough (image, capped at 10MB) to hold in
-// memory briefly before writing straight to status_record_photos.file_data,
-// which avoids managing a persistent uploads directory on disk.
+// memory briefly: the date stamp is burned in first, then the result is
+// written to IMG_DIR (or to status_record_photos.file_data when IMG_DIR is
+// unset) — see photoController / lib/imageStore.
 const storage = multer.memoryStorage();
 
 function fileFilter(req, file, cb) {

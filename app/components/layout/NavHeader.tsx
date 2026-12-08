@@ -6,6 +6,7 @@ import { Navbar, Container, Nav, Button } from "react-bootstrap";
 import { List, PersonCircle, ClipboardHeart } from "react-bootstrap-icons";
 import Link from "next/link";
 import styles from "@/app/styles/NavHeader.module.css";
+import { withSama } from "@/app/lib/honorific";
 
 type NavHeaderProps = {
   employee_name: string;
@@ -87,7 +88,7 @@ const NavHeader: React.FC<NavHeaderProps> = ({
           </span>
           <span className={styles.headerTitle}>状況記録表兼報告書</span>
           {patient_name && (
-            <span className={styles.patientBadge}>{patient_name} さん</span>
+            <span className={styles.patientBadge}>{withSama(patient_name)}</span>
           )}
         </Navbar.Brand>
 

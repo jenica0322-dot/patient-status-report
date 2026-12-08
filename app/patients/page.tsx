@@ -25,6 +25,7 @@ import {
   Patient,
   PatientArea,
 } from "../lib/statusApi";
+import { withSama } from "@/app/lib/honorific";
 
 const PAGE_SIZE = 50;
 
@@ -222,7 +223,7 @@ export default function PatientsPage() {
                             </div>
                             <div className="min-w-0">
                               <div className="d-flex align-items-center gap-2 flex-wrap">
-                                <span className="fw-semibold">{p.name}</span>
+                                <span className="fw-semibold">{withSama(p.name)}</span>
                                 <Badge bg="light" text="dark" pill>
                                   pat_id {p.pat_id ?? p.id}
                                 </Badge>
